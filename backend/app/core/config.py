@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     # LLM / Text Model & Multi-Provider Settings
     LLM_PROVIDER: str = "mock"  # Options: mock, gemini, openai, groq, huggingface, ollama
     LLM_API_KEY: str = ""
-    LLM_MODEL_NAME: str = "gemini-2.5-flash"
+    LLM_MODEL_NAME: str = "gemini-3.5-flash-lite"
     LLM_BASE_URL: Optional[str] = None
     LLM_FALLBACK_TO_MOCK: bool = True
     

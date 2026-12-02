@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 
 from backend.app.core.config import settings
 from backend.app.database.session import Base, engine, init_db
-from backend.app.models.analysis import AnalysisRecord  # Ensure model is registered
+from backend.app.models.analysis import AnalysisRecord 
 from backend.app.api.routes import router as api_router
 
 # Initialize tables immediately
