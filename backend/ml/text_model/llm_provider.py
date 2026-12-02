@@ -1,7 +1,4 @@
 """Google Gemini LLM & NLP Forensics Provider Layer for CloneLens
-
-Specialized for Google Gemini (Gemini 1.5 Flash)
-with Deterministic Stylometric Offline Fallback.
 """
 import os
 import json
@@ -33,12 +30,14 @@ class MockLLMProvider(BaseLLMProvider):
 
     def analyze(self, text: str, linguistic_features: Dict[str, Any]) -> Tuple[float, float, str, Dict[str, Any]]:
         sent_std = linguistic_features.get("sentence_length_std", 0.0)
+        avg_sent_len = linguistic_features.get("avg_sentence_length", 0.0)
         ttr = linguistic_features.get("type_token_ratio", 0.5)
         ai_phrases = linguistic_features.get("ai_phrase_count", 0)
         ai_phrases_list = linguistic_features.get("ai_phrases_detected", [])
         entropy = linguistic_features.get("shannon_entropy", 4.0)
         repetition = linguistic_features.get("repetition_index", 0.0)
         word_count = linguistic_features.get("word_count", 0)
+        casual_markers = linguistic_features.get("casual_human_markers", 0)
 
         ai_score = linguistic_features.get("stylometric_ai_score", 0.50)
         reasons = []
@@ -46,10 +45,13 @@ class MockLLMProvider(BaseLLMProvider):
         if ai_phrases > 0:
             reasons.append(f"Contains {ai_phrases} characteristic AI transition marker(s) ({', '.join(ai_phrases_list[:3])})")
 
-        if sent_std < 3.0 and linguistic_features.get("sentence_count", 0) > 2:
+        if sent_std < 3.0 and linguistic_features.get("sentence_count", 0) > 2 and word_count >= 30 and avg_sent_len >= 8.0:
             reasons.append("Low sentence-length variance (uniform pacing characteristic of synthetic generation)")
         elif sent_std > 7.0:
             reasons.append("High sentence-length burstiness (natural human variation)")
+
+        if casual_markers > 0 and ai_phrases == 0:
+            reasons.append("Contains informal conversational phrasing or expressive spelling typical of human writing")
 
         if ttr < 0.45 and word_count > 40:
             reasons.append("Repetitive vocabulary profile with low lexical diversity")
@@ -81,22 +83,25 @@ class MockLLMProvider(BaseLLMProvider):
 
 class GeminiLLMProvider(BaseLLMProvider):
     """
-    Google Gemini Forensics Provider (Gemini 2.5 Flash, 2.5 Pro, 2.0 Flash).
-    Uses direct Google REST API with structured JSON output and stylometric prompt grounding.
+    Google Gemini Forensics Provider (Gemini 3.5 Flash Lite, 3.1 Flash Lite, 3.5 Flash, 3.8 Flash).
+    Uses direct Google REST API with x-goog-api-key header (supports AQ.* and AIza* keys),
+    structured JSON output, and stylometric prompt grounding.
     """
 
-    def __init__(self, api_key: str, model_name: str = "gemini-2.5-flash"):
+    DEFAULT_MODEL = "gemini-3.5-flash-lite"
+
+    def __init__(self, api_key: str, model_name: str = DEFAULT_MODEL):
         self.api_key = (api_key or "").strip()
-        # Clean model name if passed with 'models/' prefix or alias
-        raw_model = (model_name or "gemini-2.5-flash").replace("models/", "").strip()
+        # Clean model name if passed with 'models/' prefix or legacy alias
+        raw_model = (model_name or self.DEFAULT_MODEL).replace("models/", "").strip()
         norm = raw_model.lower()
-        if norm in ["gemini-2.5", "gemini2.5", "2.5", "gemini 2.5"]:
-            clean_model = "gemini-2.5-flash"
-        elif norm in ["gemini-1.5", "gemini1.5", "1.5", "gemini 1.5", "gemini-1.5-flash"]:
+        if norm in ["gemini-1.5", "gemini1.5", "1.5", "gemini 1.5", "gemini-1.5-flash"]:
+            clean_model = self.DEFAULT_MODEL
+        elif norm in ["gemini-2.5", "gemini2.5", "2.5", "gemini 2.5"]:
             clean_model = "gemini-2.5-flash"
         else:
             clean_model = raw_model
-        self.model_name = clean_model or "gemini-2.5-flash"
+        self.model_name = clean_model or self.DEFAULT_MODEL
 
     def analyze(self, text: str, linguistic_features: Dict[str, Any]) -> Tuple[float, float, str, Dict[str, Any]]:
         # Graceful fallback if API key is not configured
@@ -116,7 +121,7 @@ class GeminiLLMProvider(BaseLLMProvider):
             f"- Type-Token Ratio (Lexical Diversity): {linguistic_features.get('type_token_ratio', 0.0)}\n"
             f"- Shannon Entropy: {linguistic_features.get('shannon_entropy', 0.0)}\n"
             f"- Detected AI Transition Markers: {linguistic_features.get('ai_phrases_detected', [])}\n\n"
-            "Analyze for syntax uniformity, robotic phrasing, hallucinated neutrality, transition cliches, and tone.\n"
+            "Analyze for syntax uniformity, robotic phrasing, hallucinated neutrality, transition cliches, informal human markers, and tone.\n"
             "Respond strictly in JSON format with keys:\n"
             "{\n"
             '  "authenticity_probability": float (0.0 to 1.0 where 1.0 is definitely human),\n'
@@ -141,30 +146,39 @@ class GeminiLLMProvider(BaseLLMProvider):
             }
         }
 
-        # Try candidate models with graceful failover cascade
-        # Priority: requested model -> gemini-2.5-flash -> gemini-3.8-flash (active Google replacement)
+        # Try candidate models with graceful failover cascade across active Gemini models
         candidate_pool = [
             self.model_name,
-            "gemini-2.5-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gemini-3.5-flash",
             "gemini-3.8-flash",
+            "gemini-flash-lite-latest",
         ]
         candidate_models = []
         for m in candidate_pool:
             if m and m not in candidate_models:
                 candidate_models.append(m)
 
+        headers = {
+            "Content-Type": "application/json",
+            "x-goog-api-key": self.api_key,
+        }
+
         for m_name in candidate_models:
-            endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{m_name}:generateContent?key={self.api_key}"
+            endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{m_name}:generateContent"
             try:
-                with httpx.Client(timeout=7.0) as client:
-                    res = client.post(endpoint, json=payload, headers={"Content-Type": "application/json"})
+                with httpx.Client(timeout=15.0) as client:
+                    res = client.post(endpoint, json=payload, headers=headers)
                     if res.status_code == 200:
                         data = res.json()
-                        raw_content = data["candidates"][0]["content"]["parts"][0]["text"]
+                        raw_content = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                        if raw_content.startswith("```"):
+                            raw_content = raw_content.strip("`").removeprefix("json").strip()
                         parsed = json.loads(raw_content)
-                        
-                        auth_p = float(parsed.get("authenticity_probability", 0.5))
-                        ai_p = float(parsed.get("ai_generated_probability", 1.0 - auth_p))
+
+                        auth_p = min(max(float(parsed.get("authenticity_probability", 0.5)), 0.0), 1.0)
+                        ai_p = min(max(float(parsed.get("ai_generated_probability", 1.0 - auth_p)), 0.0), 1.0)
                         total = auth_p + ai_p
                         if total > 0:
                             auth_p = round(auth_p / total, 4)
@@ -175,7 +189,9 @@ class GeminiLLMProvider(BaseLLMProvider):
 
                         forensic_details = {
                             "engine": f"Google Gemini ({m_name})",
+                            "model_used": f"Google Gemini ({m_name})",
                             "model_name": m_name,
+                            "llm_reasoning": exp,
                             "synthetic_markers": markers,
                             "evaluated_markers": linguistic_features.get("ai_phrases_detected", []),
                             "burstiness_index": round(linguistic_features.get("sentence_length_std", 0.0), 3),
@@ -212,7 +228,7 @@ def get_llm_provider(
     if name in ["gemini", "google", "default"]:
         return GeminiLLMProvider(
             api_key=api_key or os.getenv("GEMINI_API_KEY", os.getenv("LLM_API_KEY", "")),
-            model_name=model_name or os.getenv("LLM_MODEL_NAME", "gemini-2.5-flash")
+            model_name=model_name or os.getenv("LLM_MODEL_NAME", GeminiLLMProvider.DEFAULT_MODEL)
         )
     else:
         return MockLLMProvider()

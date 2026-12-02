@@ -32,7 +32,7 @@ class TextInferenceEngine:
         self.provider_name = provider_name or settings.LLM_PROVIDER
         self.provider = get_llm_provider(
             provider_name=self.provider_name,
-            api_key=api_key or settings.LLM_API_KEY,
+            api_key=api_key or settings.LLM_API_KEY or settings.GEMINI_API_KEY or settings.OPENAI_API_KEY,
             model_name=model_name or settings.LLM_MODEL_NAME,
             base_url=base_url or settings.LLM_BASE_URL,
         )
@@ -62,14 +62,14 @@ class TextInferenceEngine:
         features = TextFeatureExtractor.extract_features(text)
 
         # 2. Select Provider
-        if provider_override:
+        if provider_override or model_override or api_key_override:
+            active_provider_name = provider_override or self.provider_name
             active_provider = get_llm_provider(
-                provider_name=provider_override,
-                api_key=api_key_override or settings.LLM_API_KEY,
+                provider_name=active_provider_name,
+                api_key=api_key_override or settings.LLM_API_KEY or settings.GEMINI_API_KEY or settings.OPENAI_API_KEY,
                 model_name=model_override or settings.LLM_MODEL_NAME,
                 base_url=settings.LLM_BASE_URL
             )
-            active_provider_name = provider_override
         else:
             active_provider = self.provider
             active_provider_name = self.provider_name

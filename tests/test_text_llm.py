@@ -47,6 +47,13 @@ class TestTextFeatureExtractor(unittest.TestCase):
         self.assertEqual(features["ai_phrase_count"], 0)
         self.assertLessEqual(features["stylometric_ai_score"], 0.55)
 
+    def test_casual_short_human_text_scoring(self):
+        casual_text = "hii my name is vaishnavi.\nim 21 years old. hopeeeeee u doing fine"
+        features = TextFeatureExtractor.extract_features(casual_text)
+        self.assertEqual(features["ai_phrase_count"], 0)
+        self.assertGreater(features["casual_human_markers"], 0)
+        self.assertLessEqual(features["stylometric_ai_score"], 0.30)
+
 
 class TestGeminiLLMProvider(unittest.TestCase):
     def setUp(self):
@@ -92,13 +99,18 @@ class TestGeminiLLMProvider(unittest.TestCase):
         }
         mock_post.return_value = mock_resp
 
-        provider = GeminiLLMProvider(api_key="AIzaSyDummyKeyForTest1234567890")
+        provider = GeminiLLMProvider(api_key="AQ.DummyAQKeyForTest1234567890")
         auth, ai, exp, details = provider.analyze(self.sample_text, self.features)
-        
+
         self.assertAlmostEqual(auth, 0.15, places=2)
         self.assertAlmostEqual(ai, 0.85, places=2)
         self.assertEqual(details["provider_status"], "Online / API Verified")
         self.assertIn("synthetic_markers", details)
+        self.assertIn("llm_reasoning", details)
+        # Verify AQ. key is passed via x-goog-api-key header rather than query param
+        call_kwargs = mock_post.call_args.kwargs
+        self.assertEqual(call_kwargs["headers"]["x-goog-api-key"], "AQ.DummyAQKeyForTest1234567890")
+        self.assertNotIn("?key=", mock_post.call_args.args[0])
 
     def test_provider_factory(self):
         p_gemini = get_llm_provider("gemini", api_key="dummy_key_val")
